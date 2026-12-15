@@ -216,13 +216,20 @@ jobs:
             git checkout lf11
             git checkout 169a9216f2c922e94065a519efbb0a6c8b55149e
             cd ./src
-            # clang >= 23 (conda-forge, macOS) rejects `cpp` on .F90 files with
-            # "invalid value 'f95' in '-x f95'", so preprocess them as C explicitly
-            make -j8 FORTRAN=lfortran FFLAGS= MPI=no OPENMP=no PP="cpp -x c -traditional-cpp"
+            # 0.69.0 pulled in conda clang, whose `cpp` rejects .F90 unless
+            # forced to C. 0.70.1 does not, so macOS uses Apple's `cpp`, which
+            # fails this command with "cc: error: no input files". Preprocess
+            # with LFortran there, as the Windows step does. Linux keeps GNU cpp.
+            if [[ "$(uname)" == Darwin ]]; then
+                PP="bash ../../ci/lfortran_pp.sh"
+            else
+                PP="cpp -x c -traditional-cpp"
+            fi
+            make -j8 FORTRAN=lfortran FFLAGS= MPI=no OPENMP=no PP="$PP"
             ./gsnap ../qasnap/sample/inp out
 
             make clean
-            make -j8 FORTRAN=lfortran FFLAGS="--fast --skip-pass=promote_allocatable_to_nonallocatable" MPI=no OPENMP=no PP="cpp -x c -traditional-cpp"
+            make -j8 FORTRAN=lfortran FFLAGS="--fast --skip-pass=promote_allocatable_to_nonallocatable" MPI=no OPENMP=no PP="$PP"
             ./gsnap ../qasnap/sample/inp out
 
             cd ../..
