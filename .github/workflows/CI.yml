@@ -12,8 +12,13 @@ on:
 
 
 env:
-  LFORTRAN_VERSION: 0.69.0
+  LFORTRAN_VERSION: 0.70.1
   MACOSX_DEPLOYMENT_TARGET: 15.0
+  # Ubuntu runners expose a MANA device that UCX cannot open
+  # (pml_ucx: Failed to create UCP worker, ud_verbs/mana_0:
+  # Address not valid), so POT3D aborts in MPI_Isend. These runs are
+  # single-node, so use the ob1 PML instead of UCX.
+  OMPI_MCA_pml: ^ucx
 
 jobs:
   Build:
@@ -200,10 +205,10 @@ jobs:
 
             git checkout lf20
             git checkout abb1d33d6ae02d8b62a13be7f9e51f6117c67ba4
-            # selected_real_kind(33) returns 16 since #17338, so stdlib would
-            # build complex(16), which LFortran rejects (#15472). Match
-            # ebcc56f8ef: keep the pre-quad configuration.
-            FC=lfortran cmake . -DWITH_QP=OFF -DTEST_DRIVE_BUILD_TESTING=OFF -DBUILD_EXAMPLE=ON -DCMAKE_Fortran_COMPILER_WORKS=TRUE -DCMAKE_Fortran_FLAGS="--cpp --realloc-lhs-arrays"
+            # selected_real_kind(18) now returns 10, so stdlib would detect
+            # extended double precision, but LFortran's 0.70.0 CI still builds
+            # stdlib without it (8153599c87, #17195).
+            FC=lfortran cmake . -DWITH_XDP=OFF -DTEST_DRIVE_BUILD_TESTING=OFF -DBUILD_EXAMPLE=ON -DCMAKE_Fortran_COMPILER_WORKS=TRUE -DCMAKE_Fortran_FLAGS="--cpp --realloc-lhs-arrays"
             make -j2
             ctest
             cd ..
@@ -216,13 +221,20 @@ jobs:
             git checkout lf11
             git checkout 169a9216f2c922e94065a519efbb0a6c8b55149e
             cd ./src
-            # clang >= 23 (conda-forge, macOS) rejects `cpp` on .F90 files with
-            # "invalid value 'f95' in '-x f95'", so preprocess them as C explicitly
-            make -j8 FORTRAN=lfortran FFLAGS= MPI=no OPENMP=no PP="cpp -x c -traditional-cpp"
+            # 0.69.0 pulled in conda clang, whose `cpp` rejects .F90 unless
+            # forced to C. 0.70.1 does not, so macOS uses Apple's `cpp`, which
+            # fails this command with "cc: error: no input files". Preprocess
+            # with LFortran there, as the Windows step does. Linux keeps GNU cpp.
+            if [[ "$(uname)" == Darwin ]]; then
+                PP="bash ../../ci/lfortran_pp.sh"
+            else
+                PP="cpp -x c -traditional-cpp"
+            fi
+            make -j8 FORTRAN=lfortran FFLAGS= MPI=no OPENMP=no PP="$PP"
             ./gsnap ../qasnap/sample/inp out
 
             make clean
-            make -j8 FORTRAN=lfortran FFLAGS="--fast --skip-pass=promote_allocatable_to_nonallocatable" MPI=no OPENMP=no PP="cpp -x c -traditional-cpp"
+            make -j8 FORTRAN=lfortran FFLAGS="--fast --skip-pass=promote_allocatable_to_nonallocatable" MPI=no OPENMP=no PP="$PP"
             ./gsnap ../qasnap/sample/inp out
 
             cd ../..
@@ -243,9 +255,26 @@ jobs:
             cp src/mpi_c_bindings.f90 ../src/
             cp src/mpi_constants.c ../src/
             cd ..
-            FC="lfortran --cpp -DOPEN_MPI=yes" ./build_and_run_lfortran.sh
-            FC="lfortran --cpp --fast --skip-pass=dead_code_removal -DOPEN_MPI=yes" ./build_and_run_lfortran.sh
-            FC="lfortran --cpp --separate-compilation -DOPEN_MPI=yes" ./build_and_run_lfortran.sh
+            # validate.sh sends POT3D's output to pot3d.log and pot3d.err, so a
+            # non-zero mpiexec status otherwise leaves the Actions log empty.
+            run_pot3d() {
+                set +e
+                FC="$1" ./build_and_run_lfortran.sh
+                status=$?
+                set -e
+                if [[ $status -ne 0 ]]; then
+                    echo "POT3D failed with exit ${status} (FC=${1})"
+                    echo "gcc: $(command -v gcc) ($(gcc --version | head -1))"
+                    for f in testsuite/validation2/run/pot3d.err testsuite/validation2/run/pot3d.log; do
+                        echo "----- ${f} -----"
+                        cat "$f" 2>/dev/null || true
+                    done
+                    exit "$status"
+                fi
+            }
+            run_pot3d "lfortran --cpp -DOPEN_MPI=yes"
+            run_pot3d "lfortran --cpp --fast --skip-pass=dead_code_removal -DOPEN_MPI=yes"
+            run_pot3d "lfortran --cpp --separate-compilation -DOPEN_MPI=yes"
             cd ..
 
       - name: Test PRIMA
@@ -642,10 +671,12 @@ jobs:
         with:
           micromamba-version: '2.0.4-0'
           # environment.yml pins make=4.3, which conflicts with fpm on Windows
+          # fpm 0.14 fixes Windows parallel-build crashes (fortran-lang/fpm#1415)
+          # matching the intermittent toml-f failure (lfortran/lfortran#15971).
           environment-name: lf
           create-args: >-
             lfortran=${{ env.LFORTRAN_VERSION }}
-            fpm=0.13.0
+            fpm=0.14.0
             make=4.4.1
             cmake=4.4.4
             ninja
@@ -773,8 +804,8 @@ jobs:
             git clone https://github.com/czgdp1807/stdlib.git
             cd stdlib
             git checkout abb1d33d6ae02d8b62a13be7f9e51f6117c67ba4
-            # Same quad-precision skip as the Linux step (#15472, ebcc56f8ef).
-            cmake -G Ninja -DCMAKE_BUILD_TYPE=Release -DCMAKE_Fortran_COMPILER=lfortran . -DWITH_QP=OFF -DTEST_DRIVE_BUILD_TESTING=OFF -DBUILD_EXAMPLE=ON -DCMAKE_Fortran_COMPILER_WORKS=TRUE -DCMAKE_Fortran_FLAGS="--cpp --realloc-lhs-arrays"
+            # Same extended-precision skip as the Linux step (8153599c87).
+            cmake -G Ninja -DCMAKE_BUILD_TYPE=Release -DCMAKE_Fortran_COMPILER=lfortran . -DWITH_XDP=OFF -DTEST_DRIVE_BUILD_TESTING=OFF -DBUILD_EXAMPLE=ON -DCMAKE_Fortran_COMPILER_WORKS=TRUE -DCMAKE_Fortran_FLAGS="--cpp --realloc-lhs-arrays"
             cmake --build . -j4
             ctest --output-on-failure
 
