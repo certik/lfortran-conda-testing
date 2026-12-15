@@ -250,9 +250,26 @@ jobs:
             cp src/mpi_c_bindings.f90 ../src/
             cp src/mpi_constants.c ../src/
             cd ..
-            FC="lfortran --cpp -DOPEN_MPI=yes" ./build_and_run_lfortran.sh
-            FC="lfortran --cpp --fast --skip-pass=dead_code_removal -DOPEN_MPI=yes" ./build_and_run_lfortran.sh
-            FC="lfortran --cpp --separate-compilation -DOPEN_MPI=yes" ./build_and_run_lfortran.sh
+            # validate.sh sends POT3D's output to pot3d.log and pot3d.err, so a
+            # non-zero mpiexec status otherwise leaves the Actions log empty.
+            run_pot3d() {
+                set +e
+                FC="$1" ./build_and_run_lfortran.sh
+                status=$?
+                set -e
+                if [[ $status -ne 0 ]]; then
+                    echo "POT3D failed with exit ${status} (FC=${1})"
+                    echo "gcc: $(command -v gcc) ($(gcc --version | head -1))"
+                    for f in testsuite/validation2/run/pot3d.err testsuite/validation2/run/pot3d.log; do
+                        echo "----- ${f} -----"
+                        cat "$f" 2>/dev/null || true
+                    done
+                    exit "$status"
+                fi
+            }
+            run_pot3d "lfortran --cpp -DOPEN_MPI=yes"
+            run_pot3d "lfortran --cpp --fast --skip-pass=dead_code_removal -DOPEN_MPI=yes"
+            run_pot3d "lfortran --cpp --separate-compilation -DOPEN_MPI=yes"
             cd ..
 
       - name: Test PRIMA
