@@ -14,6 +14,11 @@ on:
 env:
   LFORTRAN_VERSION: 0.70.1
   MACOSX_DEPLOYMENT_TARGET: 15.0
+  # Ubuntu runners expose a MANA device that UCX cannot open
+  # (pml_ucx: Failed to create UCP worker, ud_verbs/mana_0:
+  # Address not valid), so POT3D aborts in MPI_Isend. These runs are
+  # single-node, so use the ob1 PML instead of UCX.
+  OMPI_MCA_pml: ^ucx
 
 jobs:
   Build:
