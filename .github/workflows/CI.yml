@@ -671,10 +671,12 @@ jobs:
         with:
           micromamba-version: '2.0.4-0'
           # environment.yml pins make=4.3, which conflicts with fpm on Windows
+          # fpm 0.14 fixes Windows parallel-build crashes (fortran-lang/fpm#1415)
+          # matching the intermittent toml-f failure (lfortran/lfortran#15971).
           environment-name: lf
           create-args: >-
             lfortran=${{ env.LFORTRAN_VERSION }}
-            fpm=0.13.0
+            fpm=0.14.0
             make=4.4.1
             cmake=4.4.4
             ninja
