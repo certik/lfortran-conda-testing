@@ -12,7 +12,7 @@ on:
 
 
 env:
-  LFORTRAN_VERSION: 0.70.1
+  LFORTRAN_VERSION: 0.71.0
   MACOSX_DEPLOYMENT_TARGET: 15.0
   # Ubuntu runners expose a MANA device that UCX cannot open
   # (pml_ucx: Failed to create UCP worker, ud_verbs/mana_0:
